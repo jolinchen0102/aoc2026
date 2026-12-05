@@ -33,52 +33,31 @@ int solve(const char *filename) {
 
   uint64_t res = 0;
   string cmd;
-  size_t col_num;
+  std::vector<std::string> grid;
   size_t row_num = 0;
-  std::vector<std::vector<size_t>> cols_by_row;
-  std::vector<std::vector<size_t>> rows_by_col;
-
   while (getline(input_file, cmd)) {
     if (cmd.empty())
       break;
-    col_num = cmd.size();
-    for (size_t c = 0; c < col_num; c++) {
-      if (cmd.c_str()[c] == '#') {
-        cols_by_row[row_num].push_back(c);
-        rows_by_col[c].push_back(row_num);
-      }
-    }
     row_num++;
+    grid.push_back(cmd);
   }
-
-  for (size_t row = 0; row < cols_by_row.size(); row++) {
-    std::cout << row << std::endl;
-    auto cols = cols_by_row[row];
-    auto n = cols.size();
-    for (size_t i = 0; i < n - 1; i++) {
-      auto col_l = cols[i];
-      for (size_t k = i + 1; k < n; k++) {
-        std::cout << k << std::endl;
-        auto col_r = cols[k];
-        std::cout << row << ": " << col_l << ", " << col_r;
-        assert_msg(col_r > col_l, "wrong coordinate (%lu, %lu)", col_l, col_r);
-        auto len = col_r - col_l;
-        // for (auto col)
-        // std::cout << " len=" << len << ", *row_it=" << *row_it << std::endl;
-        // for (; row_it != rows.end(); row_it++) {
-        //   if (*row_it - row != len) {
-        //     continue;
-        //   }
-        //   std::cout << "*row_it=" << *row_it << std::endl;
-        //   for (auto bcr : cols_by_row[*row_it]) {
-        //     if (bcr == col_r) {
-        //       std::cout << "(" << row << "," << col_l << ")";
-        //       std::cout << "(" << row << "," << col_r << ")";
-        //       std::cout << "(" << *row_it << "," << bcr << ")" << std::endl;
-        //       res++;
-        //     }
-        //   }
-        // }
+  size_t col_num = grid[0].size();
+  for (size_t trl = 0; trl < row_num - 1; trl++) {
+    for (size_t tcl = 0; tcl < col_num - 1; tcl++) {
+      if (grid[trl][tcl] == '.') {
+        continue;
+      }
+      // top left to right
+      for (size_t tcr = tcl + 1; tcr < row_num; tcr++) {
+        if (grid[trl][tcr] == '.') {
+          continue;
+        }
+        auto len = tcr - tcl;
+        if (trl + len >= col_num || grid[trl + len][tcl] == '.' ||
+            grid[trl + len][tcr] == '.') {
+          continue;
+        }
+        res++;
       }
     }
   }
