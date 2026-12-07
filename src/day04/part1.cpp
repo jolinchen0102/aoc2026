@@ -130,7 +130,7 @@ bool try_match(size_t len, const std::string_view str) {
       }
     }
     if (can_match) {
-      // std::cout << "found match: " << cur_perm << std::endl;
+      std::cout << "found match: " << cur_perm << std::endl;
       return true;
     }
   }
