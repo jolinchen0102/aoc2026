@@ -80,3 +80,22 @@ int get_num_cols(std::string_view filename) {
   }
   return cnt;
 }
+
+std::vector<std::string> split_by_space(std::string_view filename) {
+  assert(filename.data() != NULL);
+  std::ifstream file{filename.data()};
+  std::vector<std::string> res;
+  if (!file.is_open()) {
+    println("Couldn't open input file {}", filename);
+    return res;
+  }
+  std::string line;
+  if (!getline(file, line))
+    return res;
+  std::istringstream iss{line};
+  std::string cmd;
+  while (iss >> cmd) {
+    res.push_back(cmd);
+  }
+  return res;
+}
