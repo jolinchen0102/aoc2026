@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <stdio.h>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -24,101 +26,124 @@ using std::string;
 using iss = std::istringstream;
 using std::println;
 
-size_t operate(std::string_view cmd, size_t num) {
-  auto c_len = cmd.size();
-  assert(c_len);
-  switch (cmd[0]) {
-  case '*': {
-    auto val = std::atoi(cmd.substr(1, c_len - 1).data());
-    return num * val;
-  }
-  case '/': {
-    auto val = std::atoi(cmd.substr(1, c_len - 1).data());
-    return num / val;
-  }
-  case 'o': {
-    // oct
-    size_t res{};
-    size_t i = 1;
-    while (num) {
-      res += (num % 8) * i;
-      i *= 10;
-      num /= 8;
+using Id = std::uint32_t;
+using UniqueIds = std::unordered_set<Id>;
+static UniqueIds unique_ids;
+using Grid = std::unordered_map<Id, UniqueIds>;
+static Grid grid;
+
+void print_grid() {
+  std::cout << "------------------" << std::endl;
+  for (const auto &[key, neighbors] : grid) {
+    std::cout << key << ": ";
+    for (auto nei : neighbors) {
+      std::cout << nei << ", ";
     }
-    return res;
+    std::cout << std::endl;
   }
-  case 'b': {
-    // bksp
-    return num / 10;
-  }
-  default: {
-    // num
-    if (c_len == 1) {
-      auto val = std::atoi(cmd.data());
-      return num * 10 + val;
+  std::cout << "++++++++++++++++++" << std::endl;
+}
+
+struct Edge {
+  Id Src{};
+  std::vector<Id> Dests;
+
+  void AddToUniqueIds() {
+    unique_ids.insert(Src);
+    for (auto id : Dests) {
+      unique_ids.insert(id);
     }
-    // ->
-    size_t from = cmd[0] - '0';
-    size_t to = cmd[3] - '0';
-    size_t res{};
-    size_t i = 1;
-    while ((i == 1) || num) {
-      if (num % 10 == from) {
-        res += i * to;
-      } else {
-        res += i * (num % 10);
+  }
+
+  void AddToGrid() {
+    for (auto neighbour : Dests) {
+      grid[Src].insert(neighbour);
+      grid[neighbour].insert(Src);
+    }
+    // print_grid();
+  }
+};
+
+Id to_id(std::string_view s) {
+  Id v{};
+  std::from_chars(s.data(), s.data() + s.size(), v);
+  return v;
+}
+
+Edge parse_line(std::string_view cmd) {
+  Edge e;
+  size_t start = 0;
+  size_t end = cmd.find('-');
+  e.Src = to_id(cmd.substr(start, end - start));
+  start = end + 1;
+  end = cmd.find(',');
+  while (end != std::string::npos) {
+    e.Dests.push_back(to_id(cmd.substr(start, end - start)));
+    start = end + 1;
+    end = cmd.find(',', start);
+  }
+  end = cmd.size();
+  e.Dests.push_back(to_id(cmd.substr(start, end - start)));
+  return e;
+}
+
+UniqueIds find_nodes_in_dist(Id node, size_t k) {
+  UniqueIds levels;
+  levels.insert(node);
+  UniqueIds visited;
+  for (size_t i = 0; i < k; i++) {
+    UniqueIds neighbors;
+    for (auto s : levels) {
+      visited.insert(s);
+      for (auto dst : grid[s]) {
+        if (!visited.contains(dst)) {
+          neighbors.insert(dst);
+        }
       }
-      i *= 10;
-      num /= 10;
     }
-    return res;
+    levels = std::move(neighbors);
   }
-  }
+  return levels;
 }
 
 int solve(const char *filename) {
   assert(filename != NULL);
-  uint64_t res = 0;
-  std::ifstream file{filename};
-  if (!file.is_open()) {
+  std::ifstream input_file{filename};
+  if (!input_file.is_open()) {
     println("Couldn't open input file {}", filename);
   }
-  std::string line;
-  getline(file, line);
-  std::istringstream iss{line};
-  std::vector<std::string> cmds;
-  std::vector<size_t> nums;
-  std::string word;
-  while (iss >> word) {
-    if (word.size() == 3) {
-      nums.push_back(word[1] - '0');
-    }
-    auto len = word.size();
-    cmds.push_back(word.substr(1, len - 2));
+  std::string cmd;
+
+  while (getline(input_file, cmd)) {
+    if (cmd.empty())
+      break;
+    Edge e = parse_line(cmd);
+    e.AddToUniqueIds();
+    e.AddToGrid();
   }
 
-  std::cout << nums.size();
-  std::unordered_set<int> unique;
-  std::unordered_set<int> prev = {0};
-  for (size_t i = 0; i < 3; i++) {
-    std::cout << "round " << i << std::endl;
-    std::unordered_set<int> level;
-    for (const auto num : prev) {
-      for (const auto &cmd : cmds) {
-        auto new_num = operate(cmd, num);
-        unique.emplace(new_num);
-        level.emplace(new_num);
-        std::cout << "num=" << num << ", cmd=" << cmd << ", num_num=" << new_num
-                  << std::endl;
-      }
+  auto num_ids = unique_ids.size();
+  auto num_edge_nodes = std::sqrt(num_ids);
+  auto dist_to_center = num_edge_nodes - 1;
+
+  std::vector<Id> corners;
+  corners.reserve(4);
+  for (const auto &[key, neighbors] : grid) {
+    if (neighbors.size() == 2) {
+      corners.push_back(key);
     }
-    prev = level;
   }
-  for (const auto &u : unique) {
-    res += u;
+  assert_msg(corners.size() == 4, "found %lu corners", corners.size());
+  UniqueIds set_a = find_nodes_in_dist(corners[0], dist_to_center);
+  UniqueIds set_b = find_nodes_in_dist(corners[1], dist_to_center);
+  UniqueIds set_c = find_nodes_in_dist(corners[2], dist_to_center);
+  for (auto const &node : set_a) {
+    if (set_b.contains(node) && set_c.contains(node)) {
+      return node;
+    }
   }
 
-  return res;
+  return -1;
 }
 
 int main(int argc, char **argv) {
