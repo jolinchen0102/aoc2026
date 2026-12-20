@@ -1,3 +1,4 @@
+#include "Coord.h"
 #include "logging.h"
 #include "utils.h"
 #include <__config>
@@ -5,9 +6,11 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <ostream>
@@ -15,7 +18,8 @@
 #include <stdio.h>
 #include <string>
 #include <string_view>
-#include <unordered_set>
+#include <unordered_map>
+#include <variant>
 #include <vector>
 
 using std::getline;
@@ -24,108 +28,169 @@ using std::string;
 using iss = std::istringstream;
 using std::println;
 
-size_t operate(std::string_view cmd, size_t num) {
-  auto c_len = cmd.size();
-  assert(c_len);
-  switch (cmd[0]) {
-  case '*': {
-    auto val = std::atoi(cmd.substr(1, c_len - 1).data());
-    return num * val > 9999 ? num : num * val;
+constexpr auto kSHOVEL = "SHOVEL";
+constexpr auto kX = "X";
+constexpr auto kAT = "at";
+constexpr auto kBETWEEN = "between";
+
+using Id = std::string;
+using LocationMap = std::unordered_map<Id, Coord>;
+static LocationMap KnownLocations;
+
+enum REL { AT, OFFSET, BETWEEN };
+
+struct At {
+  Coord pos;
+};
+struct Offset {
+  Coord delta;
+  Id from;
+};
+
+struct Between {
+  Id a, b;
+};
+using Instruction = std::variant<At, Offset, Between>;
+
+struct Statement {
+  REL rule;
+  Id src;
+  Instruction instruction;
+};
+using InstructionQueue = std::deque<Statement>;
+static InstructionQueue unknown{};
+
+int to_int(std::string_view str) {
+  size_t n = str.size();
+  auto sign = str.substr(0, 1);
+  auto num = str.substr(1, n);
+  if (sign != "-" && sign != "+") {
+    num = str;
   }
-  case '/': {
-    auto val = std::atoi(cmd.substr(1, c_len - 1).data());
-    return num / val;
+  int v{};
+  std::from_chars(num.data(), num.data() + num.size(), v);
+  if (sign == "-") {
+    v = -v;
   }
-  case 'o': {
-    // oct
-    size_t res{};
-    size_t i = 1;
-    while (num) {
-      res += (num % 8) * i;
-      i *= 10;
-      num /= 8;
-    }
-    return res > 9999 ? num : res;
-  }
-  case 'b': {
-    // bksp
-    return num / 10;
-  }
-  default: {
-    // num
-    if (c_len == 1) {
-      auto val = std::atoi(cmd.data());
-      auto res = num * 10 + val;
-      return res > 9999 ? num : res;
-    }
-    // ->
-    size_t from = cmd[0] - '0';
-    size_t to = cmd[3] - '0';
-    size_t res{};
-    size_t i = 1;
-    while ((i == 1) || num) {
-      if (num % 10 == from) {
-        res += i * to;
-      } else {
-        res += i * (num % 10);
-      }
-      i *= 10;
-      num /= 10;
-    }
-    return res;
+  return v;
+}
+
+Coord to_coord(std::string_view str) {
+  size_t comma = str.find(',');
+  size_t n = str.size();
+  assert(comma != std::string::npos);
+  return Coord{.x = to_int(str.substr(0, comma)),
+               .y = to_int(str.substr(comma + 1, n))};
+}
+
+void parse_rule(Statement &stm, REL rule, iss &iss) {
+  switch (rule) {
+  case AT: {
+    stm.rule = AT;
+    std::string coord;
+    iss >> coord;
+    stm.instruction = At{.pos = to_coord(coord)};
+    break;
+  };
+  case OFFSET: {
+    stm.rule = OFFSET;
+    std::string tmp;
+    iss >> tmp;
+    assert(tmp == "from");
+    Id from;
+    iss >> from;
+    stm.instruction = Offset{.from = from};
+    break;
+  };
+  case BETWEEN: {
+    stm.rule = BETWEEN;
+    std::string tmp;
+    Between btwn;
+    iss >> btwn.a; // a
+    iss >> tmp;    // and
+    assert(tmp == "and");
+    iss >> btwn.b;
+    stm.instruction = std::move(btwn);
+    break;
   }
   }
 }
 
+Statement parse_line(std::string_view cmd) {
+  iss iss(cmd.data());
+  Id src{};
+  iss >> src; // A
+  string tmp;
+  iss >> tmp; // is
+  iss >> tmp;
+  Statement stm{.src = src};
+  if (tmp == kAT) {
+    parse_rule(stm, AT, iss);
+  } else if (tmp == kBETWEEN) {
+    parse_rule(stm, BETWEEN, iss);
+  } else {
+    // from
+    parse_rule(stm, OFFSET, iss);
+    std::get<Offset>(stm.instruction).delta = to_coord(tmp);
+  }
+  return stm;
+}
+
+bool resolve_loc(const Statement &stm) {
+  switch (stm.rule) {
+  case AT: {
+    KnownLocations[stm.src] = std::get<At>(stm.instruction).pos;
+    return true;
+  }
+  case OFFSET: {
+    auto &offset = std::get<OFFSET>(stm.instruction);
+    if (KnownLocations.contains(offset.from)) {
+      KnownLocations[stm.src] = KnownLocations[offset.from] + offset.delta;
+      return true;
+    }
+    break;
+  }
+  case BETWEEN: {
+    auto &btn = std::get<BETWEEN>(stm.instruction);
+    if (KnownLocations.contains(btn.a) && KnownLocations.contains(btn.b)) {
+      KnownLocations[stm.src] =
+          (KnownLocations[btn.a] + KnownLocations[btn.b]) / 2;
+      return true;
+    }
+    break;
+  }
+  }
+  unknown.push_back(stm);
+  return false;
+}
+
 int solve(const char *filename) {
   assert(filename != NULL);
-  uint64_t res = 0;
-  std::ifstream file{filename};
-  if (!file.is_open()) {
+  std::ifstream input_file{filename};
+  if (!input_file.is_open()) {
     println("Couldn't open input file {}", filename);
   }
-  std::string line;
-  getline(file, line);
-  std::istringstream iss{line};
-  std::vector<std::string> cmds;
-  std::vector<size_t> nums;
-  std::string word;
-  while (iss >> word) {
-    if (word.size() == 3) {
-      nums.push_back(word[1] - '0');
-    }
-    auto len = word.size();
-    cmds.push_back(word.substr(1, len - 2));
-  }
+  std::string cmd;
 
-  std::cout << nums.size();
-  std::unordered_set<int> unique;
-  std::unordered_set<int> prev = {0};
-  auto prev_all_size = unique.size();
-  while (true) {
-    // std::cout << "round " << i << std::endl;
-    std::unordered_set<int> level;
-    for (const auto num : prev) {
-      for (const auto &cmd : cmds) {
-        auto new_num = operate(cmd, num);
-        unique.emplace(new_num);
-        level.emplace(new_num);
-        // std::cout << "num=" << num << ", cmd=" << cmd << ", num_num=" <<
-        // new_num
-        //           << std::endl;
-      }
-    }
-    if (prev_all_size == unique.size()) {
+  while (getline(input_file, cmd)) {
+    if (cmd.empty())
       break;
+    Statement stm = parse_line(cmd);
+    resolve_loc(stm);
+  }
+  KnownLocations[kSHOVEL] = Coord{14998, 12951};
+  while (!KnownLocations.contains(kX)) {
+    size_t n = unknown.size();
+    size_t i = 0;
+    while (i++ < n) {
+      auto cur = unknown.front();
+      unknown.pop_front();
+      resolve_loc(cur);
     }
-    prev_all_size = unique.size();
-    prev = level;
   }
-  for (const auto &u : unique) {
-    res += u;
-  }
-
-  return res;
+  auto const &res = KnownLocations[kX];
+  std::cout << res << std::endl;
+  return -1;
 }
 
 int main(int argc, char **argv) {
