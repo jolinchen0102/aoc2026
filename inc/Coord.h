@@ -16,7 +16,7 @@ struct Coord {
     return {x + other.x, y + other.y};
   }
 
-  Coord operator/(int k) {
+  Coord operator/(int k) const {
     assert(k != 0);
     return {x / k, y / k};
   }
